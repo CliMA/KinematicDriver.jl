@@ -171,7 +171,7 @@ function run_KiD_simulation(::Type{FT}, opts) where {FT}
         @info "Plotting"
         output = joinpath(path, "figures")
 
-        z_centers = vec(CC.Fields.coordinate_field(space))
+        z_centers = vec(CC.Fields.coordinate_field(space).z)
         plot_final_aux_profiles(z_centers, aux, precip; output)
         if precip isa CO.PrecipitationP3
             plot_animation_p3(z_centers, integrator, aux, moisture, precip, K1D, output)

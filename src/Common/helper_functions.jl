@@ -5,7 +5,7 @@ function get_moisture_type(moisture_choice::String, toml_dict)
     if moisture_choice == "EquilibriumMoisture"
         moisture = EquilibriumMoisture()
     elseif moisture_choice == "NonEquilibriumMoisture"
-        moisture = NonEquilibriumMoisture(CMP.CloudLiquid(toml_dict), CMP.CloudIce(toml_dict))
+        moisture = NonEquilibriumMoisture(toml_dict)
     elseif moisture_choice == "CloudyMoisture"
         moisture = CloudyMoisture()
     elseif moisture_choice == "MoistureP3"
@@ -39,8 +39,7 @@ function get_precipitation_type(
             error("Invalid sedimentation choice: $sedimentation_choice")
         end
         if rain_formation_choice == "CliMA_1M" || rain_formation_choice === nothing
-            rain_params = CMP.Rain(toml_dict)
-            rf = rain_params.acnv1M
+            rf = CMP.Kessler1M()
         elseif rain_formation_choice == "KK2000"
             rf = CMP.KK2000(toml_dict)
         elseif rain_formation_choice == "B1994"
@@ -54,15 +53,8 @@ function get_precipitation_type(
         else
             error("Invalid rain formation choice: $rain_formation_choice")
         end
-        precip = Precipitation1M(
-            CMP.CloudLiquid(toml_dict),
-            CMP.CloudIce(toml_dict),
-            CMP.Rain(toml_dict),
-            CMP.Snow(toml_dict),
-            CMP.CollisionEff(toml_dict),
-            rf,
-            st,
-        )
+        mp = CMP.Microphysics1MParams(toml_dict; snow_autoconversion = CMP.WithSupersaturation())
+        precip = Precipitation1M(mp, rf, st)
     elseif precipitation_choice == "Precipitation2M"
         if sedimentation_choice == "SB2006" || sedimentation_choice === nothing
             st = CMP.SB2006VelType(toml_dict)
@@ -74,7 +66,7 @@ function get_precipitation_type(
         if rain_formation_choice == "SB2006" || rain_formation_choice === nothing
             precip = Precipitation2M(CMP.SB2006(toml_dict), st)
         elseif rain_formation_choice == "SB2006NL"
-            precip = Precipitation2M(CMP.SB2006(toml_dict, false), st)
+            precip = Precipitation2M(CMP.SB2006(toml_dict; is_limited = false), st)
         else
             error("Invalid rain formation choice: $rain_formation_choice")
         end
@@ -135,7 +127,7 @@ function get_variable_data_from_ODE(u, aux, precip, var::String)
     elseif var == "rain averaged terminal velocity"
         qr = parent(u.ρq_rai) ./ ρ
         if precip isa Precipitation1M
-            vt = CM1.terminal_velocity.(precip.rain, precip.sedimentation.rain, ρ, qr)
+            vt = CM1.terminal_velocity.(precip.mp.precip.rain, precip.sedimentation.rain, ρ, qr)
         elseif precip isa Precipitation2M
             Nr = parent(u.N_rai)
             f1(xx, yy, zz) = CM2.rain_terminal_velocity(precip.rain_formation, precip.sedimentation, xx, yy, zz)[2]
@@ -147,7 +139,7 @@ function get_variable_data_from_ODE(u, aux, precip, var::String)
     elseif var == "rainrate"
         qr = parent(u.ρq_rai) ./ ρ
         if precip isa Precipitation1M
-            vt = CM1.terminal_velocity.(precip.rain, precip.sedimentation.rain, ρ, qr)
+            vt = CM1.terminal_velocity.(precip.mp.precip.rain, precip.sedimentation.rain, ρ, qr)
         elseif precip isa Precipitation2M
             Nr = parent(u.N_rai)
             f2(xx, yy, zz) = CM2.rain_terminal_velocity(precip.rain_formation, precip.sedimentation, xx, yy, zz)[2]
@@ -177,7 +169,7 @@ function get_variable_data_from_ODE(u, aux, precip, var::String)
         ρ = vec(Statistics.mean(ρ[_ind:z_top, :], dims = 1))
 
         if precip isa Precipitation1M
-            output = CMD.radar_reflectivity_1M.(precip.rain, qr, ρ)
+            output = CMD.radar_reflectivity_1M.(precip.mp.precip.rain, qr, ρ)
             output = replace!(output, -Inf => -300.0, Inf => 300.0, NaN => 0.0) # TODO this should be captured in CM1
         else
             error("Computing radar reflectivity for the given precipitation style is invalid!!")
