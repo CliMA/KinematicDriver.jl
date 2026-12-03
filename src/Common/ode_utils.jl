@@ -15,6 +15,9 @@ mutable struct TimeStepping{FT <: Real}
     t_max::FT
 end
 
+state_vector(initial_profiles, names) =
+    CC.Fields.FieldVector(; NamedTuple{names}(map(name -> copy(getproperty(initial_profiles, name)), names))...)
+
 """
     Interface to ODE solver. Returns the ClimaCore.jl FieldVector with
     ODE solver state variables. The state is created via dispatching
@@ -24,33 +27,34 @@ function initialise_state(sm::AbstractMoistureStyle, sp::AbstractPrecipitationSt
     error("initailisation not implemented for a given $(typeof(sm).name.name) and $(typeof(sp).name.name)")
 end
 function initialise_state(::EquilibriumMoisture, ::Union{NoPrecipitation, Precipitation0M}, initial_profiles)
-    return NamedTuple{(:ρq_tot,)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_tot,))
 end
 function initialise_state(::NonEquilibriumMoisture, ::Union{NoPrecipitation, Precipitation0M}, initial_profiles)
-    return NamedTuple{(:ρq_tot, :ρq_liq, :ρq_ice)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_tot, :ρq_liq, :ρq_ice))
 end
 function initialise_state(::EquilibriumMoisture, ::Precipitation1M, initial_profiles)
-    return NamedTuple{(:ρq_tot, :ρq_rai, :ρq_sno)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_tot, :ρq_rai, :ρq_sno))
 end
 function initialise_state(::NonEquilibriumMoisture, ::Precipitation1M, initial_profiles)
-    return NamedTuple{(:ρq_tot, :ρq_liq, :ρq_ice, :ρq_rai, :ρq_sno)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_tot, :ρq_liq, :ρq_ice, :ρq_rai, :ρq_sno))
 end
 function initialise_state(::EquilibriumMoisture, ::Precipitation2M, initial_profiles)
-    return NamedTuple{(:ρq_tot, :ρq_rai, :ρq_sno, :N_liq, :N_rai, :N_aer)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_tot, :ρq_rai, :ρq_sno, :N_liq, :N_rai, :N_aer))
 end
 function initialise_state(::NonEquilibriumMoisture, ::Precipitation2M, initial_profiles)
-    return NamedTuple{(:ρq_tot, :ρq_liq, :ρq_ice, :ρq_rai, :ρq_sno, :N_liq, :N_rai, :N_aer)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_tot, :ρq_liq, :ρq_ice, :ρq_rai, :ρq_sno, :N_liq, :N_rai, :N_aer))
 end
 function initialise_state(::MoistureP3, ::PrecipitationP3, initial_profiles)
-    return NamedTuple{(
-        :ρq_tot, :ρq_liq, :ρq_rai, :ρq_ice, :ρq_rim, :ρq_liqonice, :B_rim,
-        :N_liq, :N_rai, :N_ice, :N_aer, :q_vap, :ρq_vap, :q_rai,
-    )}.(
+    return state_vector(
         initial_profiles,
+        (
+            :ρq_tot, :ρq_liq, :ρq_rai, :ρq_ice, :ρq_rim, :ρq_liqonice, :B_rim,
+            :N_liq, :N_rai, :N_ice, :N_aer, :q_vap, :ρq_vap, :q_rai,
+        ),
     )
 end
 function initialise_state(::CloudyMoisture, ::CloudyPrecip, initial_profiles)
-    return NamedTuple{(:ρq_vap, :N_aer, :moments)}.(initial_profiles)
+    return state_vector(initial_profiles, (:ρq_vap, :N_aer, :moments))
 end
 
 """

@@ -29,9 +29,19 @@ abstract type AbstractPrecipitationStyle <: AbstractStyle end
 #struct NoMoisture <: AbstractMoistureStyle end
 struct CloudyMoisture <: AbstractMoistureStyle end
 struct EquilibriumMoisture <: AbstractMoistureStyle end
-struct NonEquilibriumMoisture{CL, IC} <: AbstractMoistureStyle
-    liquid::CL
-    ice::IC
+struct NonEquilibriumMoisture{FT} <: AbstractMoistureStyle
+    "Relaxation timescale of cloud liquid condensation and evaporation [s]"
+    τ_relax_liq::FT
+    "Relaxation timescale of cloud ice deposition and sublimation [s]"
+    τ_relax_ice::FT
+end
+function NonEquilibriumMoisture(toml_dict::CP.ParamDict)
+    name_map = (;
+        :condensation_evaporation_timescale => :τ_relax_liq,
+        :sublimation_deposition_timescale => :τ_relax_ice,
+    )
+    (; τ_relax_liq, τ_relax_ice) = CP.get_parameter_values(toml_dict, name_map, "Common")
+    return NonEquilibriumMoisture(τ_relax_liq, τ_relax_ice)
 end
 struct MoistureP3 <: AbstractMoistureStyle end
 
@@ -39,12 +49,9 @@ struct NoPrecipitation <: AbstractPrecipitationStyle end
 struct Precipitation0M{P0M} <: AbstractPrecipitationStyle
     params::P0M
 end
-struct Precipitation1M{CL, IC, RN, SN, CE, PT, ST} <: AbstractPrecipitationStyle
-    liquid::CL
-    ice::IC
-    rain::RN
-    snow::SN
-    ce::CE
+struct Precipitation1M{MP, PT, ST} <: AbstractPrecipitationStyle
+    "1-moment microphysics parameters of CloudMicrophysics"
+    mp::MP
     rain_formation::PT
     sedimentation::ST
 end

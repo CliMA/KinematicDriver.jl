@@ -18,6 +18,15 @@ function q_(ρq::FT, ρ::FT) where {FT}
     return max(FT(0), ρq / ρ)
 end
 
+# helper function to evaluate a 1-moment process of CloudMicrophysics, which reads the state
+# from named tuples, with the process option passed as a type so that it can be broadcast
+@inline function process_1M(process, ::Type{O}, mp, tps, q_tot, q_liq, q_ice, q_rai, q_sno, ρ, T) where {O}
+    micro = (; q_tot, q_lcl = q_liq, q_icl = q_ice, q_rai, q_sno)
+    # KinematicDriver evaluates the processes without a dependence on vertical velocity
+    thermo = (; ρ, T, w = zero(T))
+    return process(O(), mp, tps, micro, thermo)
+end
+
 """
     Zero out previous timestep tendencies
 """
@@ -188,8 +197,8 @@ end
     @. q_rai = q_(Y.ρq_rai, ρ)
     @. q_sno = q_(Y.ρq_sno, ρ)
 
-    @. term_vel_rai = CM1.terminal_velocity(ps.rain, ps.sedimentation.rain, ρ, q_rai)
-    @. term_vel_sno = CM1.terminal_velocity(ps.snow, ps.sedimentation.snow, ρ, q_sno)
+    @. term_vel_rai = CM1.terminal_velocity(ps.mp.precip.rain, ps.sedimentation.rain, ρ, q_rai)
+    @. term_vel_sno = CM1.terminal_velocity(ps.mp.precip.snow, ps.sedimentation.snow, ρ, q_sno)
 end
 @inline function precompute_aux_precip!(ps::Precipitation2M, Y, aux)
 
@@ -324,16 +333,8 @@ end
     S_eltype = eltype(aux.cloud_sources)
     to_sources(args...) = S_eltype(tuple(args...))
 
-    @. S_q_liq = CMNe.conv_q_vap_to_q_lcl_icl(
-        ne.liquid,
-        first(TD.condensate_partition(thermo_params, T, ρ, q_tot)),
-        q_liq,
-    )
-    @. S_q_ice = CMNe.conv_q_vap_to_q_lcl_icl(
-        ne.ice,
-        last(TD.condensate_partition(thermo_params, T, ρ, q_tot)),
-        q_ice,
-    )
+    @. S_q_liq = (first(TD.condensate_partition(thermo_params, T, ρ, q_tot)) - q_liq) / ne.τ_relax_liq
+    @. S_q_ice = (last(TD.condensate_partition(thermo_params, T, ρ, q_tot)) - q_ice) / ne.τ_relax_ice
 
     @. aux.cloud_sources = to_sources(S_q_liq, S_q_ice)
 end
@@ -354,11 +355,7 @@ end
     S_eltype = eltype(aux.cloud_sources)
     to_sources(args...) = S_eltype(tuple(args...))
 
-    @. S_q_liq = CMNe.conv_q_vap_to_q_lcl_icl(
-        ne.liquid,
-        first(TD.condensate_partition(thermo_params, T, ρ, q_tot)) - q_rai,
-        q_liq,
-    )
+    @. S_q_liq = (first(TD.condensate_partition(thermo_params, T, ρ, q_tot)) - q_rai - q_liq) / ne.τ_relax_liq
     if ps isa Precipitation2M
         # Only allow mass production if there is sufficient number of liquid particles
         (; N_liq, N_aer) = aux.microph_variables
@@ -366,11 +363,7 @@ end
         ratio_threshold = FT(1e-6)  # TODO: arbitrary threshold, revisit later
         @. S_q_liq = ifelse(N_liq / N_aer > ratio_threshold, S_q_liq, FT(0))
     end
-    @. S_q_ice = CMNe.conv_q_vap_to_q_lcl_icl(
-        ne.ice,
-        last(TD.condensate_partition(thermo_params, T, ρ, q_tot)) - q_sno,
-        q_ice,
-    )
+    @. S_q_ice = (last(TD.condensate_partition(thermo_params, T, ρ, q_tot)) - q_sno - q_ice) / ne.τ_relax_ice
 
     @. aux.cloud_sources = to_sources(S_q_liq, S_q_ice)
 end
@@ -405,10 +398,12 @@ end
 @inline function precompute_aux_precip_sources!(ps::Precipitation1M, aux)
 
     (; dt) = aux.TS
-    (; thermo_params, common_params, air_params) = aux
+    (; thermo_params, common_params) = aux
     FT = eltype(thermo_params)
     (; ρ, T) = aux.thermo_variables
     (; q_tot, q_liq, q_ice, q_rai, q_sno) = aux.microph_variables
+    (; mp) = ps
+    state = (q_tot, q_liq, q_ice, q_rai, q_sno, ρ, T)
 
     S = aux.scratch.tmp
     α = aux.scratch.tmp2
@@ -426,15 +421,17 @@ end
     if Bool(common_params.precip_sources)
         rf = ps.rain_formation
         # autoconversion of liquid to rain
-        if rf isa CMP.Acnv1M{FT}
-            @. S = -triangle_inequality_limiter(CM1.conv_q_lcl_to_q_rai(rf, q_liq, true), limit(q_liq, dt))
-        elseif typeof(rf) in [CMP.LD2004{FT}, CMP.VarTimescaleAcnv{FT}]
+        if rf isa CMP.Kessler1M
             @. S =
                 -triangle_inequality_limiter(
-                    CM2.conv_q_lcl_to_q_rai(rf, q_liq, ρ, common_params.prescribed_Nd),
+                    process_1M(CM1.conv_q_lcl_to_q_rai, CMP.Kessler1M, mp, thermo_params, state...),
                     limit(q_liq, dt),
                 )
-        elseif typeof(rf.acnv) in [CMP.AcnvKK2000{FT}, CMP.AcnvB1994{FT}, CMP.AcnvTC1980{FT}]
+        elseif rf isa CMP.VarTimescaleAcnv
+            # variable timescale autoconversion of Azimi et al. (2023) with the prescribed droplet number
+            τ_acnv = rf.τ * (common_params.prescribed_Nd / 1e8)^rf.α
+            @. S = -triangle_inequality_limiter(max(0, q_liq) / τ_acnv, limit(q_liq, dt))
+        elseif rf isa Union{CMP.LD2004, CMP.KK2000, CMP.B1994, CMP.TC1980}
             @. S =
                 -triangle_inequality_limiter(
                     CM2.conv_q_lcl_to_q_rai(rf, q_liq, ρ, common_params.prescribed_Nd),
@@ -448,20 +445,20 @@ end
         # autoconversion of ice to snow
         @. S =
             -triangle_inequality_limiter(
-                CM1.conv_q_icl_to_q_sno(ps.ice, air_params, thermo_params, q_tot, q_liq, q_ice, q_rai, q_sno, ρ, T),
+                process_1M(CM1.conv_q_icl_to_q_sno, CMP.WithSupersaturation, mp, thermo_params, state...),
                 limit(q_ice, dt),
             )
         @. aux.precip_sources += to_sources(0, 0, S, 0, -S)
 
         # accretion cloud water + rain
-        if typeof(rf) in [CMP.Acnv1M{FT}, CMP.LD2004{FT}, CMP.VarTimescaleAcnv{FT}]
+        if rf isa Union{CMP.Kessler1M, CMP.LD2004, CMP.VarTimescaleAcnv}
             @. S = triangle_inequality_limiter(
-                CM1.accretion(ps.liquid, ps.rain, ps.sedimentation.rain, ps.ce, q_liq, q_rai, ρ),
+                process_1M(CM1.accretion, CMP.CloudLiquidRainAccretion, mp, thermo_params, state...),
                 limit(q_liq, dt),
             )
-        elseif typeof(rf.accr) in [CMP.AccrKK2000{FT}, CMP.AccrB1994{FT}]
+        elseif rf isa Union{CMP.KK2000, CMP.B1994}
             @. S = triangle_inequality_limiter(CM2.accretion(rf, q_liq, q_rai, ρ), limit(q_liq, dt))
-        elseif rf.accr isa CMP.AccrTC1980{FT}
+        elseif rf isa CMP.TC1980
             @. S = triangle_inequality_limiter(CM2.accretion(rf, q_liq, q_rai), limit(q_liq, dt))
         else
             error("Unrecognized rain formation scheme")
@@ -470,7 +467,7 @@ end
 
         # accretion cloud ice + snow
         @. S = triangle_inequality_limiter(
-            CM1.accretion(ps.ice, ps.snow, ps.sedimentation.snow, ps.ce, q_ice, q_sno, ρ),
+            process_1M(CM1.accretion, CMP.CloudIceSnowAccretion, mp, thermo_params, state...),
             limit(q_ice, dt),
         )
         @. aux.precip_sources += to_sources(0, 0, -S, 0, S)
@@ -478,7 +475,7 @@ end
         # sink of cloud water via accretion cloud water + snow
         @. S =
             -triangle_inequality_limiter(
-                CM1.accretion(ps.liquid, ps.snow, ps.sedimentation.snow, ps.ce, q_liq, q_sno, ρ),
+                process_1M(CM1.accretion, CMP.CloudLiquidSnowAccretion, mp, thermo_params, state...).S_accr,
                 limit(q_liq, dt),
             )
         @. α = c_vl / Lf(thermo_params, T) * (T - T_fr)
@@ -487,7 +484,7 @@ end
         # sink of cloud ice via accretion cloud ice - rain
         @. S =
             -triangle_inequality_limiter(
-                CM1.accretion(ps.ice, ps.rain, ps.sedimentation.rain, ps.ce, q_ice, q_rai, ρ),
+                process_1M(CM1.accretion, CMP.CloudIceRainAccretion, mp, thermo_params, state...),
                 limit(q_ice, dt),
             )
         @. aux.precip_sources += to_sources(0, 0, S, 0, -S)
@@ -495,38 +492,23 @@ end
         # sink of rain via accretion cloud ice - rain
         @. S =
             -triangle_inequality_limiter(
-                CM1.accretion_rain_sink(ps.rain, ps.ice, ps.sedimentation.rain, ps.ce, q_ice, q_rai, ρ),
+                process_1M(CM1.accretion_rain_sink, CMP.CloudIceRainAccretion, mp, thermo_params, state...),
                 limit(q_rai, dt),
             )
         @. aux.precip_sources += to_sources(0, 0, 0, S, -S)
 
-        # accretion rain - snow
+        # accretion rain - snow, collected by snow below freezing and by rain above freezing
+        (; rain, snow) = mp.precip
+        vel = mp.terminal_velocity
+        (; e, coeff_disp) = mp.process_params.rain_snow_accretion
         @. S = ifelse(
             T < T_fr,
             triangle_inequality_limiter(
-                CM1.accretion_snow_rain(
-                    ps.snow,
-                    ps.rain,
-                    ps.sedimentation.snow,
-                    ps.sedimentation.rain,
-                    ps.ce,
-                    q_sno,
-                    q_rai,
-                    ρ,
-                ),
+                CM1.accretion_snow_rain(snow, rain, vel.snow, vel.rain, e, coeff_disp, q_sno, q_rai, ρ),
                 limit(q_rai, dt),
             ),
             -triangle_inequality_limiter(
-                CM1.accretion_snow_rain(
-                    ps.rain,
-                    ps.snow,
-                    ps.sedimentation.rain,
-                    ps.sedimentation.snow,
-                    ps.ce,
-                    q_rai,
-                    q_sno,
-                    ρ,
-                ),
+                CM1.accretion_snow_rain(rain, snow, vel.rain, vel.snow, e, coeff_disp, q_rai, q_sno, ρ),
                 limit(q_sno, dt),
             ),
         )
@@ -537,16 +519,7 @@ end
         # evaporation
         @. S =
             -triangle_inequality_limiter(
-                -CM1.evaporation_sublimation(
-                    ps.rain,
-                    ps.sedimentation.rain,
-                    air_params,
-                    thermo_params,
-                    q_tot, q_liq, q_ice,
-                    q_rai, q_sno,
-                    ρ,
-                    T,
-                ),
+                -process_1M(CM1.conv_q_rai_to_q_vap, CMP.RainEvaporation, mp, thermo_params, state...),
                 limit(q_rai, dt),
             )
         @. aux.precip_sources += to_sources(0, 0, 0, S, 0)
@@ -554,22 +527,13 @@ end
         # melting
         @. S =
             -triangle_inequality_limiter(
-                CM1.snow_melt(ps.snow, ps.sedimentation.snow, air_params, thermo_params, q_sno, ρ, T),
+                process_1M(CM1.conv_q_sno_to_q_rai, CMP.SnowMelt, mp, thermo_params, state...),
                 limit(q_sno, dt),
             )
         @. aux.precip_sources += to_sources(0, 0, 0, -S, S)
 
         # deposition, sublimation
-        @. S = CM1.evaporation_sublimation(
-            ps.snow,
-            ps.sedimentation.snow,
-            air_params,
-            thermo_params,
-            q_tot, q_liq, q_ice,
-            q_rai, q_sno,
-            ρ,
-            T,
-        )
+        @. S = process_1M(CM1.conv_q_sno_to_q_vap, CMP.DepositionAndSublimation, mp, thermo_params, state...)
         @. S = ifelse(
             S > 0,
             triangle_inequality_limiter(S, limit(q_vap(q_tot, q_liq, q_ice), dt)),
@@ -588,6 +552,7 @@ end
     (; acnv, pdf_c, pdf_r, self, brek, numadj) = sb2006
     S₁ = aux.scratch.tmp
     S₂ = aux.scratch.tmp2
+    S₃ = aux.scratch.tmp3
 
     # helper function to limit the tendency to the limit of the variable over the time step
     triangle(S_x, x) = triangle_inequality_limiter(S_x, limit(x, dt))
@@ -624,15 +589,19 @@ end
         @. aux.precip_sources.q_rai += S₁
         @. aux.precip_sources.N_liq += S₂
 
-        # cloud liquid number adjustment for mass limits
-        @. S₁ = triangle(CM2.number_increase_for_mass_limit(numadj, pdf_c.xc_max, q_liq, ρ, N_liq), N_aer)
-        @. S₂ = -triangle(-CM2.number_decrease_for_mass_limit(numadj, pdf_c.xc_min, q_liq, ρ, N_liq), N_liq)
+        # cloud liquid number adjustment for mass limits (number increase S₁ and decrease S₂)
+        liq_mass_limits = Ref((; x_min = pdf_c.xc_min, x_max = pdf_c.xc_max, numadj.τ))
+        @. S₃ = ρ * CM2.number_tendency_from_mass_limits(liq_mass_limits, q_liq, N_liq / ρ)
+        @. S₁ = triangle(max(S₃, 0), N_aer)
+        @. S₂ = -triangle(-min(S₃, 0), N_liq)
         @. aux.precip_sources.N_aer += -1 * !common_params.open_system_activation * (S₁ + S₂)
         @. aux.precip_sources.N_liq += S₁ + S₂
 
-        # rain number adjustment for mass limits
-        @. S₁ = triangle(CM2.number_increase_for_mass_limit(numadj, pdf_r.xr_max, q_rai, ρ, N_rai), N_aer)
-        @. S₂ = -triangle(-CM2.number_decrease_for_mass_limit(numadj, pdf_r.xr_min, q_rai, ρ, N_rai), N_rai)
+        # rain number adjustment for mass limits (number increase S₁ and decrease S₂)
+        rai_mass_limits = Ref((; x_min = pdf_r.xr_min, x_max = pdf_r.xr_max, numadj.τ))
+        @. S₃ = ρ * CM2.number_tendency_from_mass_limits(rai_mass_limits, q_rai, N_rai / ρ)
+        @. S₁ = triangle(max(S₃, 0), N_aer)
+        @. S₂ = -triangle(-min(S₃, 0), N_rai)
         @. aux.precip_sources.N_aer += -1 * !common_params.open_system_activation * (S₁ + S₂)
         @. aux.precip_sources.N_rai += S₁ + S₂
     end
@@ -640,8 +609,8 @@ end
     if Bool(common_params.precip_sinks)
         # evaporation
         args = (sb2006, air_params, thermo_params, q_tot, q_liq, q_ice, q_rai, q_sno, ρ, N_rai, T)
-        @. S₁ = -triangle(-CM2.rain_evaporation(args...).evap_rate_0, N_rai)
-        @. S₂ = -triangle(-CM2.rain_evaporation(args...).evap_rate_1, q_rai)
+        @. S₁ = -triangle(-CM2.rain_evaporation(args...).∂ₜρn_rai, N_rai)
+        @. S₂ = -triangle(-CM2.rain_evaporation(args...).∂ₜq_rai, q_rai)
         @. aux.precip_sources.q_rai += S₂
         @. aux.precip_sources.N_rai += S₁
     end
@@ -719,7 +688,7 @@ end
 
         @. aux.precip_sources.ρq_vap *= FT(0)
         mass_ind = 2
-        for j in 1:length(pdists)
+        for j in 1:length(cloudy_params.NProgMoms)
             @. aux.precip_sources.ρq_vap -= tmp_cloudy.:($$mass_ind)
             mass_ind += cloudy_params.NProgMoms[j]
         end

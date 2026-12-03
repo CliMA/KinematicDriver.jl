@@ -59,7 +59,7 @@ function plot_final_aux_profiles(z_centers, aux, precip; output = "output")
     mkpath(path)
 
     T_end = vec(thermo_vars.T)
-    q_tot_end = vec(vars.q_tot)
+    q_tot_end = Array(vec(vars.q_tot))
     ρ_end = vec(thermo_vars.ρ)
 
     q_liq_end = vec(vars.q_liq)

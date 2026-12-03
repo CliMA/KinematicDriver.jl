@@ -91,21 +91,21 @@ TT.@testset "Initialise state" begin
     initial_profiles = map(Returns(ic_0d), coord)
 
     state = CO.initialise_state(equil_moist, no_precip, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
 
     state = CO.initialise_state(equil_moist, precip_0m, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
 
     state = CO.initialise_state(equil_moist, precip_1m, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_rai) == 0
     TT.@test LA.norm(state.ρq_sno) == 0
 
     state = CO.initialise_state(equil_moist, precip_2m, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_rai) == 0
     TT.@test LA.norm(state.N_liq) == 0
@@ -113,19 +113,19 @@ TT.@testset "Initialise state" begin
     TT.@test LA.norm(state.N_aer) == 0
 
     state = CO.initialise_state(nequil_moist, no_precip, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_liq) == 0
     TT.@test LA.norm(state.ρq_ice) == 0
 
     state = CO.initialise_state(nequil_moist, precip_0m, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_liq) == 0
     TT.@test LA.norm(state.ρq_ice) == 0
 
     state = CO.initialise_state(nequil_moist, precip_1m, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_liq) == 0
     TT.@test LA.norm(state.ρq_ice) == 0
@@ -133,7 +133,7 @@ TT.@testset "Initialise state" begin
     TT.@test LA.norm(state.ρq_sno) == 0
 
     state = CO.initialise_state(nequil_moist, precip_2m, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_liq) == 0
     TT.@test LA.norm(state.ρq_rai) == 0
@@ -142,7 +142,7 @@ TT.@testset "Initialise state" begin
     TT.@test LA.norm(state.N_aer) == 0
 
     state = CO.initialise_state(p3_moist, precip_p3, initial_profiles)
-    TT.@test state isa CC.Fields.Field
+    TT.@test state isa CC.Fields.FieldVector
     TT.@test LA.norm(state.ρq_tot) == 0
     TT.@test LA.norm(state.ρq_liq) == 0
     TT.@test LA.norm(state.ρq_rai) == 0

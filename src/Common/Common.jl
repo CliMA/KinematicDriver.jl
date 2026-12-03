@@ -9,12 +9,12 @@ import NCDatasets as NC
 import Statistics
 
 import ClimaCore as CC
+import ClimaParams as CP
 import Thermodynamics as TD
 import CloudMicrophysics as CM
 import Cloudy as CL
 
 const CMP = CM.Parameters
-const CMNe = CM.MicrophysicsNonEq
 const CM0 = CM.Microphysics0M
 const CM1 = CM.Microphysics1M
 const CM2 = CM.Microphysics2M

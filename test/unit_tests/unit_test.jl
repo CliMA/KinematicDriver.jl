@@ -44,17 +44,13 @@ p3_boundary_condition = (;
 )
 # ... for cloud condensate options ...
 equil_moist = CO.EquilibriumMoisture()
-nequil_moist = CO.NonEquilibriumMoisture(CMP.CloudLiquid(toml_dict), CMP.CloudIce(toml_dict))
+nequil_moist = CO.NonEquilibriumMoisture(toml_dict)
 p3_moist = CO.MoistureP3()
 # ... and precipitation options
 no_precip = CO.NoPrecipitation()
 precip_0m = CO.Precipitation0M(CMP.Parameters0M(toml_dict))
 precip_1m = CO.Precipitation1M(
-    CMP.CloudLiquid(toml_dict),
-    CMP.CloudIce(toml_dict),
-    CMP.Rain(toml_dict),
-    CMP.Snow(toml_dict),
-    CMP.CollisionEff(toml_dict),
+    CMP.Microphysics1MParams(toml_dict; snow_autoconversion = CMP.WithSupersaturation()),
     CMP.KK2000(toml_dict),
     CMP.Blk1MVelType(toml_dict),
 )
